@@ -1,0 +1,19 @@
+[Unit]
+StartLimitIntervalSec=0
+Description=Opinion Monitoring Platform (Node.js)
+After=network-online.target daily-hot-api.service
+Wants=network-online.target daily-hot-api.service
+
+[Service]
+Type=simple
+WorkingDirectory=/root/Desktop/opinion-platform
+Environment=NODE_ENV=production
+Environment=COLLECT_ON_START=true
+# 等上游就绪（最多 30s，失败不阻塞启动）
+ExecStartPre=-/bin/bash -c 'for i in $(seq 1 30); do curl -sf --noproxy "*" http://127.0.0.1:6689/health >/dev/null 2>&1 && exit 0; sleep 1; done; exit 0'
+ExecStart=/usr/bin/node /root/Desktop/opinion-platform/apps/api/dist/main.js
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

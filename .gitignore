@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env
+data/*.db
+data/*.db-*
+logs/
+*.log
+.DS_Store
+
+# runtime data / local state
+data/
+state/
+logs/
+dump.rdb
