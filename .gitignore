@@ -12,3 +12,7 @@ data/
 state/
 logs/
 dump.rdb
+
+# Python bytecode
+__pycache__/
+*.pyc

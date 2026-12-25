@@ -1,131 +1,230 @@
-# 舆镜 OpinionLens · 通用舆情监控平台
+<div align="center">
 
-通用（不再针对单一目标）的 Node.js 舆情/热榜监控平台，数据源统一走自托管的
-[HelTi/daily-hot-api](https://github.com/HelTi/daily-hot-api)（60+ 平台官方热榜接口）。
+# 舆镜 · OpinionLens
 
-- 后端：Node 24 + TypeScript + Fastify 5 + `node:sqlite`（内置 SQLite，免原生编译）
-- 前端：Vite + React + TypeScript（全新深色 Dashboard，5 个页面）
-- 上游：daily-hot-api v0.8.0 @ `127.0.0.1:6689`（MongoDB 容器 + Redis + 本机 Clash 代理）
-- 调度：每 10 分钟采集全量来源（64 个官方热榜 + 微信公众号轮询 = 65 源），单源故障自动隔离
-- 默认**不预置任何监控词**；在界面「监控词」中新建即可（通用规则，见下）
+**通用舆情监测平台 · 多源热榜聚合 · 监控词规则命中 · 网页取证**
 
-## 快速开始
+[![Node.js](https://img.shields.io/badge/Node.js-24-339933?logo=node.js&logoColor=white)](#)
+[![Fastify](https://img.shields.io/badge/Fastify-5-000000?logo=fastify&logoColor=white)](#)
+[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=0b1220)](#)
+[![SQLite](https://img.shields.io/badge/SQLite-node%3Asqlite-003B57?logo=sqlite&logoColor=white)](#)
+[![SSO](https://img.shields.io/badge/Auth-SSO%20%2B%20API%20Token-4F46E5)](#)
+[![Deploy](https://img.shields.io/badge/Deploy-Self--hosted-0EA5E9)](#)
 
-```bash
-cd /root/Desktop/opinion-platform
+偏被动式的全网舆情监测工作台：聚合热榜与搜索源、企业监控词分级命中、告警、网页取证与微信公众号采集
 
-bash scripts/upstream-up.sh        # Redis + Mongo 容器 + daily-hot-api
-pnpm install && pnpm build        # 首次
-pnpm start                        # 或 systemctl start opinion-platform
+</div>
+
+---
+
+## 目录
+
+- [项目简介](#项目简介)
+- [核心特性](#核心特性)
+- [系统架构](#系统架构)
+- [功能地图](#功能地图)
+- [SSO 权限管理](#sso-权限管理)
+- [监控词规则](#监控词规则)
+- [取证与告警](#取证与告警)
+- [快速开始](#快速开始)
+- [配置说明](#配置说明)
+- [目录结构](#目录结构)
+- [接口时效性声明](#接口时效性声明)
+- [使用边界](#使用边界)
+
+---
+
+## 项目简介
+
+**舆镜 OpinionLens** 是一个私有化部署的通用舆情监测平台。它聚合 64 个官方热榜源、自定义搜索/情报源与微信公众号内容，以可配置的监控词规则进行分级匹配，提供命中线索、告警、网页镜像取证和采集健康监控能力。
+
+项目特点：
+
+- **通用规则**：主体词 / 上下文 / 强标识 / Actor / 排除词 / 主体分组，不绑定单一监控目标；默认不预置任何监控词。
+- **多源聚合**：官方热榜、搜索接口、安全资讯 RSS、勒索情报站点与微信公众号统一入库、去重与分类。
+- **可追溯取证**：命中网页的整页 HTML、正文文本、整页截图、发布时间、服务器 IP 归属与暴露时长。
+- **权限隔离**：本地 SSO 登录 + API Token，管理员 / 运维 / 只读三级权限，全部 `/api/*` 强制鉴权。
+- **运行期数据不入库**：`.env`、`state/`、`data/`、`logs/` 均被 `.gitignore` 忽略；仓库不包含 Cookie、Token、API Key、数据库或取证文件。
+
+## 核心特性
+
+| 模块 | 能力 |
+| --- | --- |
+| 多源聚合 | 64 个官方热榜源（daily-hot-api）+ 自定义搜索/情报源（Google News、Bing、B站、CSDN、GitHub、RSS、勒索情报等）+ 微信公众号人工/轮询采集 |
+| 监控词规则 | 主体词 / 上下文 / 强标识 / Actor 标记 / 排除词 / 主体分组；命中分级 `core` / `actor` / `related` / `noise` |
+| 命中与告警 | 命中即告警、未读角标、已读标记、核心命中 Webhook、全局关键词搜索 |
+| 网页取证 | 抓取 HTML / 纯文本 / 整页截图，识别发布时间、服务器 IP 与归属、计算暴露时长与 SHA-256 |
+| 微信公众号 | 搜狗微信搜索、人工验证窗口、Cookie 复用、文章镜像与正文入库；支持外部搜索 API 配置 |
+| 数据源健康 | 每个来源的状态、成功率、平均耗时、错误信息与最近采集时间；单源故障自动隔离 |
+| 采集记录 | 每轮采集的源数量、成功/异常、条目数、新条目、命中数、错误信息 |
+| SSO 权限 | 本地 SSO 账号密码登录、HttpOnly 会话 Cookie、API Token 颁发/吊销/过期、角色权限控制 |
+| 体验细节 | 统一自定义下拉组件、自动刷新与实时状态、全局搜索跳转、未读告警 Toast、响应式白色主题界面 |
+
+## 系统架构
+
+```mermaid
+flowchart LR
+  subgraph EXT["外部数据源"]
+    DH["daily-hot-api :6689<br/>64 个官方热榜源"]
+    CS["自定义搜索 / 情报源<br/>Google · Bing · B站 · CSDN · GitHub · RSS"]
+    WX["微信公众号 / 搜狗微信"]
+  end
+
+  subgraph API["Fastify API :8787"]
+    AUTH["SSO / API Token<br/>角色权限"]
+    COL["采集调度器<br/>Collector"]
+    CLS["监控词分类器<br/>classifier"]
+    EVI["网页取证服务"]
+    WXJ["公众号采集 / 镜像"]
+  end
+
+  subgraph UI["Web 工作台（React + Vite）"]
+    PAGES["总览 · 命中线索 · 告警 · 取证 · 数据源 · 采集记录 · 监控词 · 管理员设置"]
+  end
+
+  DH --> COL
+  CS --> COL
+  WX --> WXJ
+  COL --> CLS
+  CLS --> DB[(SQLite · node:sqlite WAL)]
+  WXJ --> DB
+  EVI --> DB
+  AUTH --> DB
+  UI <-->|"/api/* · Cookie / Bearer"| API
 ```
 
-打开：
-- 本机：**http://127.0.0.1:8787/**
-- 局域网/宿主机：**http://<本机IP>:8787/**（`.env` 默认 `HOST=0.0.0.0`）
+## 功能地图
 
-## 界面
+| 页面 | 说明 |
+| --- | --- |
+| 总览 | 实时监控态势、来源在线率、采集趋势、命中分级、最近命中与数据源健康 |
+| 命中线索 | 按等级 / 来源 / 监控词 / 关键词筛选命中线索，支持分页与全局搜索跳转 |
+| 告警 | 未读告警列表、标记已读、全部标已读、新命中角标 |
+| 取证 | 命中项网页镜像、整页截图、正文文本、服务器 IP 归属、发布时间与暴露时长 |
+| 数据源 | 64 热榜源 + 自定义源状态、成功率、平均耗时；手动手动采集与筛选 |
+| 采集记录 | 每轮采集详情与各源明细，失败源错误可追溯 |
+| 监控词 | 新建 / 编辑 / 删除监控词，设置主体词、上下文、强标识、Actor、排除词、主体分组 |
+| 管理员设置 | 颁发 / 吊销 API Token（角色、有效期），查看 SSO 登录会话身份 |
 
-- **总览**：态势卡片、采集趋势柱状图、命中分级环形图、最新命中、数据源健康
-- **命中线索**：按等级/来源/关键词筛选 + 分页；顶部全局搜索直达
-- **数据源**：64 个来源状态、成功率、平均耗时；支持一键「立即采集全部来源」
-- **采集记录**：每轮采集卡片 + 来源明细
-- **监控词**：新建/编辑/删除（主体词 / 上下文 / 强标识 / Actor / 排除词）
+## SSO 权限管理
 
-截图：`docs/dashboard_overview.png`、`docs/dashboard_watchlists.png`、`docs/dashboard_hits.png`。
+- **本地 SSO 登录**：管理员账号由 `SSO_ADMIN_USER` / `SSO_ADMIN_PASSWORD` 初始化；密码使用 `scrypt` 加盐哈希存储；登录后签发 `HttpOnly; SameSite=Lax` 会话 Cookie `ol_session`（默认 7 天有效）。
+- **API Token**：`ol_…` 明文仅颁发时显示一次，服务端仅保存 SHA-256 摘要与前缀；支持设置权限范围（admin / operator / viewer）与有效天数，可随时吊销；Token 可登录控制台或直接用于 API 调用。
+- **全局鉴权**：所有 `/api/*`（除 `/api/auth/*` 登录接口）强制校验会话 Cookie 或 Bearer / `X-API-Key` / `?token=`；管理员接口 `/api/admin/*` 仅 `admin` 可访问；`viewer` 为只读角色。
 
-## 监控词规则（通用）
+| 能力 | admin | operator | viewer |
+| --- | :---: | :---: | :---: |
+| 查看各面板数据 | ✅ | ✅ | ✅ |
+| 采集 / 监控词 / 取证等写操作 | ✅ | ✅ | — |
+| 管理员设置与 API Token 管理 | ✅ | — | — |
+
+## 监控词规则
 
 | 命中条件 | tier |
-|---|---|
+| --- | --- |
 | 命中 `strongMarkers` 任一（强标识：专有文件名 / 哈希 / 唯一 URL） | `core` |
 | 命中 `includeAny`（主体词）且命中 `contextAny`（上下文词） | `related` |
 | 未命中主体词，但命中 `actorMarkers` + `contextAny` | `actor` |
 | 命中 `excludeAny` | 直接 `noise`（否决） |
 
-- 每轮采集都会对**全部条目**重新计算（包括新增/修改/删除监控词后的下一轮），因此新增监控词后无需等待新条目出现。
-- `hits` 按 `(item_id, watchlist_id)` 唯一；`first_seen` 首次命中、`last_seen` 最近命中。
+- 每轮采集会对全部条目重新计算命中，新增或修改监控词后在下一轮自动生效；也支持手动「历史检索」回溯库内已有条目。
+- `hits` 以 `(item_id, watchlist_id)` 唯一；`first_seen` 记录首次命中，`last_seen` 记录最近命中。
 - 示例：主体词 `某品牌, 英文名`；上下文 `数据泄露, 泄露, leak, 投诉, 召回`；强标识 `专有文件名, infohash, rentry 路径`；Actor `某组织别名`。
 
-## 数据流
+## 取证与告警
 
-1. `scheduler`（node-cron，`*/10 * * * *`）或 `POST /api/collect/run` 触发。
-2. `GET /hot-lists/all` → 刷新 `sources`；并发（默认 5）`GET /hot-lists/:source?limit=50`。
-3. `normalizer` 统一 `HotItem`（source/itemKey/title/desc/hot/url/rank/...）。
-4. `snapshots` 记录每源每轮 hash/updateTime/total；仅 hash 变化时保存 zlib 压缩 raw。
-5. `hot_items` 按 `(source,item_key)` upsert；`hits` 由 classifier + watchlists 生成。
-6. **微信公众号轮询**（作为采集源之一）：
-   - 用启用监控词的 `includeAny` 主体词调用搜狗微信搜索
-   - 结果先做**标题匹配**（默认仅标题），命中后再抓取 `mp.weixin.qq.com` 文章页
-   - 落地本地网页镜像/取证：`data/mirrors/wechat/<itemKey>/page.html`、`text.txt`、`meta.json`（含 url/finalUrl/httpStatus/fetchedAt/sha256/正文长度/文中链接）、`screenshot.png`（可选）
-   - 写入 `hot_items(source=wechat)` + `hits`（告警）
-7. 新 `core` 命中可 POST 到 `ALERT_WEBHOOK_URL`（可选）。
+- **网页取证**：抓取命中网页 HTML、正文文本、整页截图；解析发布时间与服务器 IP 归属（国家/城市/ISP），计算暴露时长与 SHA-256；证据保存在 `data/mirrors/evidence/`，通过受鉴权接口读取。
+- **告警**：命中即产生告警（未读计数、标记已读）；新 `core` 命中可 POST 到 `ALERT_WEBHOOK_URL`。
+- **微信公众号**：支持搜狗微信搜索 + 人工验证窗口 + 结果入库；命中后抓取 `mp.weixin.qq.com` 文章页并生成镜像与元数据；也支持配置 `WECHAT_SEARCH_API` 接入外部搜索接口。
 
-## 上游与代理
+## 快速开始
 
-- `daily-hot-api.service` 设置了：
-  `HTTP_PROXY/HTTPS_PROXY/http_proxy/https_proxy=http://127.0.0.1:7899`（本机 Clash HTTP 代理），
-  `NO_PROXY=127.0.0.1,localhost,::1`。境外源（github / hackernews / v2ex / hostloc 等）因此可访问。
-- 实测（2026-12-23）：**60 / 64 源成功**（加代理前 57/64）。
-  仍失败的 4 个：`coolapk` 403、`hostloc` HTML 解析异常、`nytimes` 网络错误、`xinyu` 503；
-  `huxiu` / `kuaishou` 返回空（empty）。均按源记录 error/empty，不影响其他源。
-- 若 Clash 端口不同，修改 `ops/daily-hot-api.service` 中 4 个 proxy 环境变量并重启即可。
+### 环境要求
 
-## 高可用/可靠性
+- Node.js ≥ 22（推荐 24）、pnpm
+- 上游热榜服务 `daily-hot-api`（默认端口 `6689`，需 MongoDB + Redis 与本地代理）
+- Python 3.10+ 与 Playwright（网页取证、微信人工采集脚本使用本机 Edge / Chromium）
 
-- systemd：两个服务均 `Restart=always`、`StartLimitIntervalSec=0`；`daily-hot-api` 启动前确保 Redis + Mongo 容器运行；`opinion-platform` 启动前最多等上游 30s。
-- 采集：单源失败不中断；每源最多重试 1 次；每轮约 3–20s；SQLite WAL。
-- 数据：每日 03:30 自动 `sqlite3 .backup` 到 `data/backups/`（保留 14 天）；`scripts/backup-db.sh`。
-- 健康：`GET /api/health` 聚合平台 + 上游 + 调度器状态；浏览器侧边栏实时显示。
-- 失败隔离：单源 error/empty 只影响该源状态与统计，不阻塞其余源/hits 写入。
-
-## 配置（.env）
-
-| 变量 | 默认 | 说明 |
-|---|---|---|
-| `PORT` / `HOST` | 8787 / 0.0.0.0 | 平台监听 |
-| `UPSTREAM_BASE` | http://127.0.0.1:6689 | daily-hot-api |
-| `DB_PATH` | `<root>/data/platform.db` | SQLite |
-| `COLLECT_CRON` | `*/10 * * * *` | 采集 cron |
-| `COLLECT_ON_START` | true | 启动后立即采集 |
-| `COLLECT_CONCURRENCY` | 5 | 并发 |
-| `COLLECT_LIMIT` | 50 | 每源条数 |
-| `ENABLED_SOURCES` / `DISABLED_SOURCES` | 空（全部） | 来源筛选（逗号分隔） |
-| `ALERT_WEBHOOK_URL` | 空 | 新 core 命中 webhook |
-| `ADMIN_TOKEN` | 空 | 设置后写接口需 `x-admin-token` |
-| `WECHAT_SEARCH_API` / `WECHAT_API_KEY` | 空 | 微信公众号查询的外部 API（可选） |
-
-上游配置：`ops/upstream/.env`（PORT=6689、Mongo/Redis、CACHE_TTL=300、SCHEDULER_AUTO_START=false、ADMIN_MODE=off）。
-
-## API
-
-详见 `docs/api.md`。常用：
-`/api/health`、`/api/sources`、`POST /api/collect/run`、`/api/runs(/:id)`、`/api/items`、`/api/hits`、`/api/watchlists` CRUD、`/api/stats/overview|sources`。
-
-## 常用命令
+### 启动
 
 ```bash
-pnpm test / pnpm typecheck / pnpm build
-pnpm dev                          # API + Vite dev
-bash scripts/smoke.sh             # 端到端验证
-bash scripts/backup-db.sh         # 手动备份
-journalctl -u opinion-platform -f
+git clone https://github.com/fovepig/opinion-lens.git
+cd opinion-lens
+
+cp .env.example .env
+# 编辑 .env：至少设置 SSO_ADMIN_USER / SSO_ADMIN_PASSWORD / UPSTREAM_BASE；不要提交 .env
+
+pnpm install
+pnpm --filter @opinion/api build
+pnpm --filter @opinion/web build
+
+# 生产可使用 systemd 托管：WorkingDirectory=项目目录，ExecStart=/usr/bin/node apps/api/dist/main.js
+node apps/api/dist/main.js
 ```
 
-## 目录
+访问 `http://<host>:8787` 并使用 SSO 管理员登录。
 
+- 首次启动自动创建管理员账号；未设置 `SSO_ADMIN_PASSWORD` 时会生成随机密码并输出到启动日志，请及时在 `.env` 中修改并重新登录。
+- 上游热榜默认每 10 分钟采集一次：`COLLECT_CRON=*/10 * * * *`；启动后可手动点击采集或 `POST /api/collect/run`。
+- 微信公众号采集依赖搜狗页面与验证码策略，可配置 `WECHAT_SEARCH_API` 或使用人工采集入口。
+
+## 配置说明
+
+完整变量见 [`.env.example`](.env.example)。主要配置：
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `PORT` / `HOST` | `8787` / `127.0.0.1` | 平台监听地址 |
+| `UPSTREAM_BASE` | `http://127.0.0.1:6689` | daily-hot-api 上游地址 |
+| `DB_PATH` | `./data/platform.db` | SQLite 数据库路径 |
+| `COLLECT_CRON` | `*/10 * * * *` | 公开源采集周期 |
+| `COLLECT_CONCURRENCY` / `COLLECT_LIMIT` | `5` / `50` | 采集并发与每源条数上限 |
+| `ENABLED_SOURCES` / `DISABLED_SOURCES` | 空 | 逗号分隔的数据源启停 |
+| `SSO_ADMIN_USER` / `SSO_ADMIN_PASSWORD` | `admin` / — | 初始管理员账号（请在 `.env` 覆盖密码） |
+| `SSO_SESSION_DAYS` | `7` | SSO 会话有效天数 |
+| `ALERT_WEBHOOK_URL` | 空 | 新 `core` 命中推送地址 |
+| `WECHAT_SEARCH_API` / `WECHAT_API_KEY` | 空 | 可选外部微信公众号搜索接口 |
+| `WECHAT_COLLECT` | `true` | 是否启用公众号采集 |
+| `WECHAT_MANUAL_QUERIES` / `WECHAT_MANUAL_SINCE` / `WECHAT_MANUAL_UNTIL` | 空 | 人工采集查询词与日期区间 |
+| `CUSTOM_MAX_QUERIES` | `4` | 自定义搜索源每次查询词上限 |
+
+## 目录结构
+
+```text
+opinion-lens/
+├─ apps/
+│  ├─ api/                 # Fastify + node:sqlite 后端
+│  │  ├─ src/db/           # schema / migrations / repo
+│  │  ├─ src/routes/       # auth / admin / sources / collect / runs / items / hits / alerts / evidence / watchlists / ...
+│  │  ├─ src/services/     # collector / classifier / custom-sources / evidence / wechat / scheduler
+│  │  └─ test/             # vitest 单元与集成测试
+│  └─ web/                 # React + Vite 工作台
+│     └─ src/pages/        # Overview / Hits / Alerts / Evidence / Sources / Runs / Watchlists / Admin / Login
+├─ packages/shared/        # 共享类型与常量
+├─ scripts/                # 取证抓取、微信人工采集、代理/上游与备份脚本
+├─ docs/                   # 架构说明、API 概览与历史界面截图
+├─ ops/                    # systemd 服务示例
+├─ .env.example
+└─ README.md
 ```
-opinion-platform/
-├── apps/api/          Fastify + SQLite + services/routes + tests
-├── apps/web/          Vite + React Dashboard
-├── packages/shared/   共享类型
-├── scripts/           upstream-up/down、dev、smoke、backup-db
-├── ops/               upstream .env、两个 systemd unit
-├── data/              platform.db、backups/
-├── docs/              architecture.md、api.md、截图
-└── README.md
-```
 
-## 下一阶段（未做）
+## 接口时效性声明
 
-文章全文抓取、微信嵌套/引用/转载图（QuoteEdge）、Cluster 去重与溯源、暗网监控、与现有 Python 监控数据桥接。
-参考 `/root/Desktop/延锋舆情监控_20261222/reports/opinion_monitoring_platform_architecture_20261223.md`。
+> **重要：本项目不保证任何第三方接口的时效性、可用性、完整性或长期兼容性。**
+
+- 热榜上游（`daily-hot-api`）、Google News、Bing、B站、CSDN、GitHub、微信公众号/搜狗、勒索情报站点等，均可能因**改版、限流、风控、验证码、登录失效、地区限制或下线**而失效或延迟。
+- 上游数据的更新时间、排序与字段由第三方决定，本平台仅按采集时刻尽力解析，**不对数据实时性、准确性作任何保证**。
+- 网页取证受目标站点反爬、验证码、DNS 与网络出口影响，可能失败或不完整；请以原始页面与人工核验为准。
+- 使用前请自行确认目标平台的使用条款与适用法律，仅在你拥有合法授权的范围内采集、分析。
+
+## 使用边界
+
+- 本平台面向**授权的**品牌舆情、威胁情报与安全研究场景；请勿用于侵犯隐私、绕过访问控制、恶意攻击、凭证窃取或骚扰。
+- 不提供验证码/滑块/2FA 绕过、批量注册、平台风控规避或付费内容抓取。
+- 第三方接口/数据源的可用性与合规性由使用者自行评估和承担。
+
+---
+
+<div align="center">
+<sub>舆镜 · OpinionLens — 通用舆情监测平台</sub>
+</div>
